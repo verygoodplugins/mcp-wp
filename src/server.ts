@@ -62,6 +62,8 @@ for (const tool of allTools) {
 }
 
 async function main() {
+  // Capture before any await — process.ppid is dynamic.
+  const parentPid = process.ppid;
   const { logToFile } = await import("./wordpress.js");
 
   // Log startup info to stderr (MCP protocol uses stdout)
@@ -81,6 +83,7 @@ async function main() {
       transport,
       onCloseAssignable: server.server,
       envName: "WORDPRESS_PARENT_WATCHDOG_MS",
+      parentPid,
     });
     await server.connect(transport);
     logToFile("WordPress MCP Server running on stdio");

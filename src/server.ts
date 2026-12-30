@@ -5,6 +5,7 @@ dotenv.config(); // Load environment variables from .env first
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { installStdioLifecycle } from "./lifecycle.js";
 import { allTools, toolHandlers } from "./tools/index.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -61,6 +62,8 @@ for (const tool of allTools) {
 }
 
 async function main() {
+  // Capture before any await — process.ppid is dynamic.
+  const parentPid = process.ppid;
   const { logToFile } = await import("./wordpress.js");
 
   // Log startup info to stderr (MCP protocol uses stdout)
@@ -76,6 +79,12 @@ async function main() {
 
     logToFile("Setting up server transport...");
     const transport = new StdioServerTransport();
+    installStdioLifecycle({
+      transport,
+      onCloseAssignable: server.server,
+      envName: "WORDPRESS_PARENT_WATCHDOG_MS",
+      parentPid,
+    });
     await server.connect(transport);
     logToFile("WordPress MCP Server running on stdio");
     logToFile(`Registered ${allTools.length} tools`);
@@ -92,14 +101,6 @@ async function main() {
 
 // Handle process signals and errors
 // IMPORTANT: MCP uses stdout for JSON-RPC — never use console.log here
-process.on("SIGTERM", () => {
-  process.stderr.write("[SHUTDOWN] Received SIGTERM, shutting down...\n");
-  process.exit(0);
-});
-process.on("SIGINT", () => {
-  process.stderr.write("[SHUTDOWN] Received SIGINT, shutting down...\n");
-  process.exit(0);
-});
 process.on("uncaughtException", (error) => {
   process.stderr.write(
     `[FATAL] Uncaught exception: ${error instanceof Error ? error.stack || error.message : error}\n`,

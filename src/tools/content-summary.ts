@@ -126,25 +126,24 @@ export const contentSummaryHandlers = {
 
       let contentType = params.content_type ?? 'post';
       let id: number;
+      let siteId = params.site_id;
 
       if (hasUrl) {
         const ref = await findContentByUrl(params.url!, params.site_id);
-        if (!ref) {
-          throw new Error(`No content found with URL: ${params.url}`);
-        }
+        siteId = ref.siteId;
         contentType = ref.contentType;
         id = ref.content.id;
       } else {
         id = params.id!;
       }
 
-      const endpoint = await getContentEndpoint(contentType, params.site_id);
+      const endpoint = await getContentEndpoint(contentType, siteId);
       // Bypass response trimming so yoast_head_json reaches us — the trim
       // documented in PR #16 strips it from every response by default, with
       // `rawResponse: true` as the documented escape hatch for callers that
       // need it.
       const raw = await makeWordPressRequest('GET', `${endpoint}/${id}`, undefined, {
-        siteId: params.site_id,
+        siteId,
         rawResponse: true
       });
 
@@ -154,7 +153,7 @@ export const contentSummaryHandlers = {
         toolResult: {
           content: [{
             type: 'text',
-            text: JSON.stringify(summary, null, 2)
+            text: JSON.stringify(hasUrl ? { ...summary, site_id: siteId } : summary, null, 2)
           }],
           isError: false
         }

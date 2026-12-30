@@ -1,6 +1,8 @@
 // src/tools/unified-content.ts
+import { createHash } from 'node:crypto';
 import { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { makeWordPressRequest, logToFile } from '../wordpress.js';
+import { siteManager } from '../config/site-manager.js';
 import { z } from 'zod';
 import * as fs from 'fs-extra';
 import * as path from 'path';
@@ -17,8 +19,7 @@ const CACHE_DIR = process.env.UNIFIED_CONTENT_CACHE_DIR
 fs.ensureDir(CACHE_DIR).catch(() => {});
 
 // Cache for post types to reduce API calls
-let postTypesCache: any = null;
-let cacheTimestamp: number = 0;
+const postTypesCache = new Map<string, { data: any; timestamp: number }>();
 const CACHE_DURATION = parseInt(process.env.WORDPRESS_CACHE_DURATION || '3600000'); // Default 1 hour, configurable
 
 // Helper function to load cache from disk
@@ -57,20 +58,24 @@ async function saveCacheToDisk(data: any, siteId?: string): Promise<void> {
 // Helper function to get all post types with caching
 async function getPostTypes(forceRefresh = false, siteId?: string) {
   const now = Date.now();
+  // Independent MCP processes share the disk cache and can reuse the same
+  // ID (especially 'default') for completely different WordPress installs.
+  const site = siteManager.getSite(siteId);
+  const key = createHash('sha256').update(JSON.stringify([site.id, site.url])).digest('hex');
+  const cached = postTypesCache.get(key);
 
   // Try memory cache first
-  if (!forceRefresh && postTypesCache && (now - cacheTimestamp) < CACHE_DURATION) {
+  if (!forceRefresh && cached && (now - cached.timestamp) < CACHE_DURATION) {
     logToFile('Using memory-cached post types', 'debug');
-    return postTypesCache;
+    return cached.data;
   }
 
   // Try disk cache if memory cache is stale
   if (!forceRefresh) {
-    const diskCache = await loadCacheFromDisk(siteId);
+    const diskCache = await loadCacheFromDisk(key);
     if (diskCache && (now - diskCache.timestamp) < CACHE_DURATION) {
       logToFile('Using disk-cached post types', 'debug');
-      postTypesCache = diskCache.data;
-      cacheTimestamp = diskCache.timestamp;
+      postTypesCache.set(key, diskCache);
       return diskCache.data;
     }
   }
@@ -79,11 +84,10 @@ async function getPostTypes(forceRefresh = false, siteId?: string) {
   try {
     logToFile('Fetching post types from API', 'info');
     const response = await makeWordPressRequest('GET', 'types', undefined, { siteId });
-    postTypesCache = response;
-    cacheTimestamp = now;
+    postTypesCache.set(key, { data: response, timestamp: now });
 
     // Save to disk for persistence
-    await saveCacheToDisk(response, siteId);
+    await saveCacheToDisk(response, key);
 
     return response;
   } catch (error: any) {
@@ -121,7 +125,7 @@ export async function getContentEndpoint(contentType: string, siteId?: string): 
 }
 
 // Helper function to parse URL and extract slug and potential post type hints
-function parseUrl(url: string): { slug: string; pathHints: string[] } {
+function parseUrl(url: string): { urlObj: URL; slug: string; pathHints: string[] } {
   try {
     const urlObj = new URL(url);
     const pathname = urlObj.pathname;
@@ -135,10 +139,10 @@ function parseUrl(url: string): { slug: string; pathHints: string[] } {
     // Path hints can help identify the post type
     const pathHints = pathParts.slice(0, -1);
     
-    return { slug, pathHints };
+    return { urlObj, slug, pathHints };
   } catch (error) {
     logToFile(`Error parsing URL ${url}: ${error}`);
-    return { slug: '', pathHints: [] };
+    throw new Error('Expected a full WordPress URL');
   }
 }
 
@@ -227,14 +231,15 @@ const URL_PATH_TYPE_HINTS: Record<string, string[]> = {
  * and path hints, searching priority content types first and then falling back
  * to all available content types. Returns null when no content matches.
  *
- * Throws when the URL cannot be parsed into a slug — callers can surface that
- * as a distinct error from the not-found case.
+ * Reject unmatched sites before lookup. Return the resolved ID so all later
+ * reads and writes stay on the same site.
  */
 export async function findContentByUrl(
   url: string,
-  siteId?: string
-): Promise<{ content: any; contentType: string } | null> {
-  const { slug, pathHints } = parseUrl(url);
+  requestedSiteId?: string
+): Promise<{ content: any; contentType: string; siteId: string }> {
+  const { urlObj, slug, pathHints } = parseUrl(url);
+  const { id: siteId } = siteManager.getSiteForUrl(urlObj, requestedSiteId);
 
   if (!slug) {
     throw new Error('Could not extract slug from URL');
@@ -248,10 +253,12 @@ export async function findContentByUrl(
   priorityTypes.push('post', 'page');
   const typesToSearch = [...new Set(priorityTypes)];
 
-  const result = await findContentAcrossTypes(slug, typesToSearch, siteId);
-  if (result) return result;
-
-  return findContentAcrossTypes(slug, undefined, siteId);
+  const result = await findContentAcrossTypes(slug, typesToSearch, siteId)
+    ?? await findContentAcrossTypes(slug, undefined, siteId);
+  if (!result) {
+    throw new Error(`No content found on site '${siteId}' for URL: ${url}. Check the permalink and REST visibility. If available, verify the slug with WP-CLI over SSH.`);
+  }
+  return { ...result, siteId };
 }
 
 // Content format types
@@ -913,7 +920,7 @@ export const unifiedContentTools: Tool[] = [
   },
   {
     name: "find_content_by_url", 
-    description: "Finds content by its URL, automatically detecting the content type, and optionally updates it",
+    description: "Finds and optionally updates content on the site matched by URL. Use the returned site_id for follow-up calls.",
     inputSchema: { type: "object", properties: {
       url: z.string().describe("The full URL of the content to find"),
       site_id: z.string().optional().describe("Site ID (for multi-site setups)"),
@@ -1179,25 +1186,19 @@ export const unifiedContentHandlers = {
 
   find_content_by_url: async (params: FindContentByUrlParams) => {
     try {
-      const result = await findContentByUrl(params.url, params.site_id);
-
-      if (!result) {
-        throw new Error(`No content found with URL: ${params.url}`);
-      }
-
-      const { content, contentType } = result;
+      const { content, contentType, siteId } = await findContentByUrl(params.url, params.site_id);
 
       if (params.update_fields) {
-        const endpoint = await getContentEndpoint(contentType, params.site_id);
+        const endpoint = await getContentEndpoint(contentType, siteId);
         const updateData = await buildContentUpdateData(
           params.update_fields,
           endpoint,
           content.id,
-          params.site_id
+          siteId
         );
 
-        await makeWordPressRequest('POST', `${endpoint}/${content.id}`, updateData, { siteId: params.site_id });
-        const updatedContent = await fetchContentById(endpoint, content.id, params.site_id, params.include_raw_content || false);
+        await makeWordPressRequest('POST', `${endpoint}/${content.id}`, updateData, { siteId });
+        const updatedContent = await fetchContentById(endpoint, content.id, siteId, params.include_raw_content || false);
 
         const responseContent: any[] = [{
           type: 'text',
@@ -1205,6 +1206,7 @@ export const unifiedContentHandlers = {
             found: true,
             content_type: contentType,
             content_id: content.id,
+            site_id: siteId,
             original_url: params.url,
             updated: true,
             content: updatedContent,
@@ -1225,7 +1227,7 @@ export const unifiedContentHandlers = {
       }
 
       const responseContent = params.include_raw_content
-        ? await fetchContentById(await getContentEndpoint(contentType, params.site_id), content.id, params.site_id, true)
+        ? await fetchContentById(await getContentEndpoint(contentType, siteId), content.id, siteId, true)
         : content;
 
       return {
@@ -1236,6 +1238,7 @@ export const unifiedContentHandlers = {
               found: true,
               content_type: contentType,
               content_id: content.id,
+              site_id: siteId,
               original_url: params.url,
               content: responseContent,
               content_raw: params.include_raw_content ? responseContent.content_raw : undefined

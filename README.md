@@ -127,10 +127,18 @@ Use the returned media ID as featured media on new content:
 
 The `find_content_by_url` tool can:
 
-- Take any WordPress URL and automatically find the corresponding content
+- Match a public URL to the configured WordPress site and return its `site_id` for follow-up calls
 - Detect content types from URL patterns (e.g., `/documentation/` → documentation custom post type)
 - Optionally update the content in a single operation
 - Works with posts, pages, and any custom post types
+
+Both `find_content_by_url` and `get_content_summary` with a URL match the host
+and port, then choose the most specific configured site path. An API suffix
+of `/wp-json/wp/v2/` is ignored. For example, a URL under `example.org/shop/`
+selects that install ahead of `example.org/`. If several IDs share the same
+root, supply `site_id` to choose one. An unknown host or conflicting ID
+stops the lookup before any WordPress request. For a different public domain,
+use the configured site's URL or look up the item by slug and site ID.
 
 #### Audit & Lookup Summaries
 

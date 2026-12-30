@@ -124,6 +124,42 @@ export class SiteManager {
     return this.defaultSiteId;
   }
 
+  /** Match public URLs to configured WordPress roots, never to text or aliases. */
+  getSiteForUrl(url: URL, siteId?: string): SiteConfig {
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('Expected an HTTP or HTTPS WordPress URL');
+    }
+
+    // Subdirectory installs can share a host. Prefer the longest matching
+    // path segment prefix, even when a caller supplied the parent site's ID.
+    let matches: SiteConfig[] = [];
+    let longest = -1;
+    for (const site of this.getAllSites()) {
+      const base = new URL(site.url);
+      if (base.host !== url.host) continue;
+      const root = base.pathname.replace(/\/wp-json\/wp\/v2\/?$/, '').replace(/\/$/, '');
+      if (url.pathname !== root && !url.pathname.startsWith(root + '/')) continue;
+      if (root.length > longest) {
+        matches = [];
+        longest = root.length;
+      }
+      if (root.length === longest) matches.push(site);
+    }
+
+    if (!matches.length) {
+      throw new Error(`No configured WordPress site matches ${url.host}. Check list_sites.`);
+    }
+    if (siteId !== undefined) {
+      const match = matches.find(site => site.id === siteId);
+      if (match) return match;
+      throw new Error(`site_id '${siteId}' conflicts with the URL. Matching site IDs: ${matches.map(s => s.id).join(', ')}`);
+    }
+    if (matches.length > 1) {
+      throw new Error(`Multiple sites match ${url.host}. Specify site_id from list_sites.`);
+    }
+    return matches[0];
+  }
+
   /**
    * Detect site from context (domain mentions, aliases, etc.)
    */

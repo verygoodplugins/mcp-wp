@@ -132,19 +132,24 @@ export class SiteManager {
 
     // Subdirectory installs can share a host. Prefer the longest matching
     // path segment prefix, even when a caller supplied the parent site's ID.
+    // Decode each segment independently so %73hop matches shop but %2F
+    // inside one segment never becomes a path boundary.
+    const normalizePath = (path: string) =>
+      path.split('/').map(segment => encodeURIComponent(decodeURIComponent(segment))).join('/');
+    const pathname = normalizePath(url.pathname);
     let matches: SiteConfig[] = [];
     let longest = -1;
     for (const site of this.getAllSites()) {
-      let base: URL;
+      let root: string;
       try {
-        base = new URL(site.url);
+        const base = new URL(site.url);
+        if (base.origin !== url.origin) continue;
+        root = normalizePath(base.pathname).replace(/\/wp-json\/wp\/v2\/?$/, '').replace(/\/$/, '');
       } catch {
         logToFile(`Invalid WordPress URL for site '${site.id}'`, 'error');
         continue;
       }
-      if (base.origin !== url.origin) continue;
-      const root = base.pathname.replace(/\/wp-json\/wp\/v2\/?$/, '').replace(/\/$/, '');
-      if (url.pathname !== root && !url.pathname.startsWith(root + '/')) continue;
+      if (pathname !== root && !pathname.startsWith(root + '/')) continue;
       if (root.length > longest) {
         matches = [];
         longest = root.length;

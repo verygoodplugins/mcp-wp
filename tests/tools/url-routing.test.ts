@@ -95,7 +95,7 @@ describe('content URL routing', () => {
   it('chooses the most specific site path and requires an ID for identical roots', async () => {
     const nested = { ...sites[1], url: 'https://blog.example.org/help' };
     vi.mocked(siteManager.getAllSites).mockReturnValue([sites[0], nested]);
-    const input = { url: 'https://blog.example.org/help/documentation/example/', include_raw_content: false };
+    const input = { url: 'https://blog.example.org/%68elp/documentation/example/', include_raw_content: false };
     const res = await tools.find_content_by_url(input);
     expect(JSON.parse(res.toolResult.content[0].text).site_id).toBe('docs');
     vi.mocked(siteManager.getAllSites).mockReturnValue([nested, { ...nested, id: 'other' }]);

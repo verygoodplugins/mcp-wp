@@ -153,7 +153,7 @@ export const contentSummaryHandlers = {
         toolResult: {
           content: [{
             type: 'text',
-            text: JSON.stringify(summary, null, 2)
+            text: JSON.stringify(hasUrl ? { ...summary, site_id: siteId } : summary, null, 2)
           }],
           isError: false
         }

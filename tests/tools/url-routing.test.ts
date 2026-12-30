@@ -57,7 +57,7 @@ describe('content URL routing', () => {
 
   it('uses the same site for the summary fetch by ID', async () => {
     const res = await contentSummaryHandlers.get_content_summary({ url, content_type: 'post' });
-    expect(JSON.parse(res.toolResult.content[0].text).id).toBe(42);
+    expect(JSON.parse(res.toolResult.content[0].text)).toMatchObject({ id: 42, site_id: 'docs' });
     expect(request).toHaveBeenCalledWith('GET', 'guides/42', undefined, { siteId: 'docs', rawResponse: true });
   });
 
@@ -71,6 +71,7 @@ describe('content URL routing', () => {
 
   it.each([
     [url, 'blog'],
+    ['http://docs.example.org/example/', undefined],
     ['https://docs.example.org.evil.test/example/', undefined],
     ['https://docs.example.org:8443/example/', 'docs'],
   ])('refuses unmatched or conflicting site for %s before any request', async (target, site_id) => {
@@ -79,6 +80,16 @@ describe('content URL routing', () => {
     });
     expect(res.toolResult.isError).toBe(true);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('ignores a malformed sibling and distinguishes HTTP from HTTPS', async () => {
+    vi.mocked(siteManager.getAllSites).mockReturnValue([
+      { ...sites[0], url: 'missing-scheme.example.org' },
+      { ...sites[0], url: 'http://docs.example.org/documentation/' },
+      sites[1],
+    ]);
+    const res = await tools.find_content_by_url({ url, include_raw_content: false });
+    expect(JSON.parse(res.toolResult.content[0].text).site_id).toBe('docs');
   });
 
   it('chooses the most specific site path and requires an ID for identical roots', async () => {

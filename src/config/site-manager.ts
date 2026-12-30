@@ -135,8 +135,14 @@ export class SiteManager {
     let matches: SiteConfig[] = [];
     let longest = -1;
     for (const site of this.getAllSites()) {
-      const base = new URL(site.url);
-      if (base.host !== url.host) continue;
+      let base: URL;
+      try {
+        base = new URL(site.url);
+      } catch {
+        logToFile(`Invalid WordPress URL for site '${site.id}'`, 'error');
+        continue;
+      }
+      if (base.origin !== url.origin) continue;
       const root = base.pathname.replace(/\/wp-json\/wp\/v2\/?$/, '').replace(/\/$/, '');
       if (url.pathname !== root && !url.pathname.startsWith(root + '/')) continue;
       if (root.length > longest) {
@@ -147,7 +153,7 @@ export class SiteManager {
     }
 
     if (!matches.length) {
-      throw new Error(`No configured WordPress site matches ${url.host}. Check list_sites.`);
+      throw new Error(`No configured WordPress site matches ${url.origin}. Check list_sites.`);
     }
     if (siteId !== undefined) {
       const match = matches.find(site => site.id === siteId);

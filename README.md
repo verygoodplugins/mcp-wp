@@ -132,12 +132,13 @@ The `find_content_by_url` tool can:
 - Optionally update the content in a single operation
 - Works with posts, pages, and any custom post types
 
-Both `find_content_by_url` and `get_content_summary` with a URL match the host
-and port, then choose the most specific configured site path. An API suffix
+Both `find_content_by_url` and `get_content_summary` with a URL match the scheme,
+host and port, then choose the most specific configured site path. An API suffix
 of `/wp-json/wp/v2/` is ignored. For example, a URL under `example.org/shop/`
 selects that install ahead of `example.org/`. If several IDs share the same
 root, supply `site_id` to choose one. An unknown host or conflicting ID
-stops the lookup before any WordPress request. For a different public domain,
+stops the lookup before any WordPress request. Both tools include the resolved
+`site_id` in URL results. For a different public domain,
 use the configured site's URL or look up the item by slug and site ID.
 
 #### Audit & Lookup Summaries
